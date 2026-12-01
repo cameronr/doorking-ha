@@ -5,7 +5,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
+from homeassistant.exceptions import HomeAssistantError
 
+from .api import Doorking1812APApiClientError
 from .entity import Doorking1812APEntity
 
 if TYPE_CHECKING:
@@ -54,16 +56,25 @@ class Doorking1812APSwitch(Doorking1812APEntity, SwitchEntity):
     @property
     def is_on(self) -> bool | None:
         """Return true if the switch is on."""
-        return self.coordinator.data.get("open", "")
+        data = self.coordinator.data or {}
+        open_ = data.get("open")
+        return open_ if isinstance(open_, bool) else None
+
+    async def _async_set_gate(self, *, is_open: bool) -> None:
+        """Command the gate and only report success once it reads back."""
+        client = self.coordinator.config_entry.runtime_data.client
+        try:
+            await client.async_set_open(is_open=is_open)
+        except Doorking1812APApiClientError as err:
+            label = "open" if is_open else "closed"
+            msg = f"Doorking gate did not confirm {label}: {err}"
+            raise HomeAssistantError(msg) from err
+        await self.coordinator.async_request_refresh()
 
     async def async_turn_on(self, **_: Any) -> None:
         """Turn on the switch."""
-        await self.coordinator.config_entry.runtime_data.client.async_open_gate()
-        await self.coordinator.async_request_refresh()
+        await self._async_set_gate(is_open=True)
 
     async def async_turn_off(self, **_: Any) -> None:
         """Turn off the switch."""
-        await self.coordinator.config_entry.runtime_data.client.async_open_gate(
-            close_gate=True
-        )
-        await self.coordinator.async_request_refresh()
+        await self._async_set_gate(is_open=False)
